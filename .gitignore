@@ -1,0 +1,12 @@
+target/
+project/target/
+project/project/
+.metals/
+.bloop/
+.idea/
+*.class
+*.log
+spark-temp/
+__pycache__/
+*.pyc
+.DS_Store
