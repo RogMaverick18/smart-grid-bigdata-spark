@@ -15,6 +15,7 @@ object MongoWriter {
       col("pred_gbt").alias("gbt_prediction"),
       col("is_anomaly"),
       col("hour"),
+      col("month"),
       col("dow").alias("day_of_week"),
       col("is_weekend"),
       abs(col("energy_kwh") - col("prediction")).alias("absolute_error")

@@ -11,7 +11,6 @@ def main():
     db = client["smart_grid"]
     collection = db["predictions"]
 
-    # Verify that data exists
     total_docs = collection.count_documents({})
     print(f"Total documents in database: {total_docs}")
     if total_docs == 0:
@@ -19,20 +18,21 @@ def main():
         return
 
     # =====================================================================
-    # FETCH ALL DATA for global metrics (matches Spark ablation output)
+    # FETCH ALL DATA
     # =====================================================================
-    print("Fetching all predictions from MongoDB (this may take a moment)...")
+    print("Fetching all predictions from MongoDB...")
     all_cursor = collection.find({}, {
         "_id": 0, "actual_kwh": 1, "predicted_kwh": 1,
         "lr_prediction": 1, "rf_prediction": 1, "gbt_prediction": 1,
-        "is_anomaly": 1, "timestamp": 1, "household_id": 1
+        "is_anomaly": 1, "timestamp": 1, "household_id": 1,
+        "hour": 1, "month": 1
     })
     df_all = pd.DataFrame(list(all_cursor))
     df_all["timestamp"] = pd.to_datetime(df_all["timestamp"])
     print(f"Loaded {len(df_all)} total prediction records")
 
     # =====================================================================
-    # GLOBAL METRICS (matches Spark ablation study output exactly)
+    # GLOBAL METRICS
     # =====================================================================
     def rmse(actual, pred):
         return np.sqrt(np.mean((actual - pred) ** 2))
@@ -42,36 +42,40 @@ def main():
         ss_res = np.sum((actual - pred) ** 2)
         ss_tot = np.sum((actual - np.mean(actual)) ** 2)
         return 1 - (ss_res / ss_tot) if ss_tot != 0 else 0
+    def mape(actual, pred):
+        mask = actual > 0.01
+        return np.mean(np.abs((actual[mask] - pred[mask]) / actual[mask])) * 100
 
     models = {
-        "Linear Regression":    ("lr_prediction",  None),
-        "Random Forest":        ("rf_prediction",  None),
-        "Gradient Boosted Trees": ("gbt_prediction", None),
-        "Weighted Ensemble":    ("predicted_kwh",  None),
+        "Linear Regression":      "lr_prediction",
+        "Random Forest":          "rf_prediction",
+        "Gradient Boosted Trees": "gbt_prediction",
+        "Weighted Ensemble":      "predicted_kwh",
     }
 
-    print("\n" + "=" * 65)
-    print("  GLOBAL METRICS (All Households — matches Spark output)")
-    print("=" * 65)
-    print(f"  {'Model':<25s} {'RMSE':>10s} {'MAE':>10s} {'R²':>10s}")
-    print("-" * 65)
+    print("\n" + "=" * 75)
+    print("  GLOBAL METRICS (All Households)")
+    print("=" * 75)
+    print(f"  {'Model':<25s} {'RMSE':>10s} {'MAE':>10s} {'R²':>10s} {'MAPE(%)':>10s}")
+    print("-" * 75)
 
     global_metrics = {}
-    for name, (col_name, _) in models.items():
+    for name, col_name in models.items():
         r = rmse(df_all["actual_kwh"], df_all[col_name])
         m = mae(df_all["actual_kwh"], df_all[col_name])
         r2v = r2(df_all["actual_kwh"], df_all[col_name])
-        global_metrics[name] = {"rmse": r, "mae": m, "r2": r2v}
-        print(f"  {name:<25s} {r:>10.4f} {m:>10.4f} {r2v:>10.4f}")
+        mp = mape(df_all["actual_kwh"], df_all[col_name])
+        global_metrics[name] = {"rmse": r, "mae": m, "r2": r2v, "mape": mp}
+        print(f"  {name:<25s} {r:>10.4f} {m:>10.4f} {r2v:>10.4f} {mp:>10.2f}")
 
-    print("-" * 65)
-    print(f"  {'Base Paper (Reference)':<25s} {'0.3729':>10s} {'-':>10s} {'-':>10s}")
-    print("=" * 65)
+    print("-" * 75)
+    print(f"  {'Base Paper (Reference)':<25s} {'0.3729':>10s} {'-':>10s} {'-':>10s} {'-':>10s}")
+    print("=" * 75)
 
     # =====================================================================
-    # FETCH SINGLE HOUSEHOLD for time-series plot
+    # SINGLE HOUSEHOLD for time-series plot
     # =====================================================================
-    print("\nFinding household with most records for time-series plot...")
+    print("\nFinding household with most records...")
     pipeline = [
         {"$group": {"_id": "$household_id", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
@@ -94,11 +98,9 @@ def main():
 
     # =========================================================================
     # PLOT 1: Actual vs Predicted Time-Series (single household, 7 days)
-    # PURPOSE: Shows the model tracking real consumption over time.
-    #          Anomalies are highlighted as orange dots.
     # =========================================================================
     plt.figure(figsize=(15, 6))
-    plot_df = df_hh.iloc[:336].copy()  # 7 days × 48 half-hours
+    plot_df = df_hh.iloc[:336].copy()
 
     plt.plot(plot_df["timestamp"], plot_df["actual_kwh"],
              label="Actual Consumption", color="#2c3e50", linewidth=1.5, alpha=0.9)
@@ -118,16 +120,12 @@ def main():
     plt.legend(loc="upper right", frameon=True, shadow=True)
     plt.xticks(rotation=15)
     plt.tight_layout()
-
-    plot1_path = os.path.join(output_dir, "1_predictions_vs_actual.png")
-    plt.savefig(plot1_path, dpi=150)
-    print(f"Saved: {plot1_path}")
+    plt.savefig(os.path.join(output_dir, "1_predictions_vs_actual.png"), dpi=150)
+    print("Saved: 1_predictions_vs_actual.png")
     plt.close()
 
     # =========================================================================
-    # PLOT 2: Ablation Study — RMSE Comparison Bar Chart (GLOBAL)
-    # PURPOSE: Compares all individual models vs ensemble vs base paper.
-    #          This is the KEY result proving ensemble > individual models.
+    # PLOT 2: Ablation RMSE Bar Chart (GLOBAL) — includes base paper
     # =========================================================================
     fig, ax = plt.subplots(figsize=(10, 5))
     model_names = ["Linear\nRegression", "Random\nForest", "Gradient\nBoosting",
@@ -151,59 +149,47 @@ def main():
 
     ax.set_ylim(0, max(rmses) * 1.2)
     plt.tight_layout()
-
-    plot2_path = os.path.join(output_dir, "2_ablation_rmse_comparison.png")
-    plt.savefig(plot2_path, dpi=150)
-    print(f"Saved: {plot2_path}")
+    plt.savefig(os.path.join(output_dir, "2_ablation_rmse_comparison.png"), dpi=150)
+    print("Saved: 2_ablation_rmse_comparison.png")
     plt.close()
 
     # =========================================================================
-    # PLOT 3: Ablation Study — Full Metrics Table (GLOBAL)
-    # PURPOSE: Shows RMSE + MAE + R² for all models in a clean table format.
-    #          This replaces a text table in your report with a visual figure.
+    # PLOT 3: Ablation Full Metrics Table (GLOBAL) — with MAPE
     # =========================================================================
-    fig, ax = plt.subplots(figsize=(10, 3))
+    fig, ax = plt.subplots(figsize=(11, 3.5))
     ax.axis("off")
 
     table_data = []
     for name in ["Linear Regression", "Random Forest", "Gradient Boosted Trees", "Weighted Ensemble"]:
         m = global_metrics[name]
-        table_data.append([name, f"{m['rmse']:.4f}", f"{m['mae']:.4f}", f"{m['r2']:.4f}"])
-    table_data.append(["Base Paper (Reference)", "0.3729", "-", "-"])
+        table_data.append([name, f"{m['rmse']:.4f}", f"{m['mae']:.4f}", f"{m['r2']:.4f}", f"{m['mape']:.2f}%"])
+    table_data.append(["Base Paper (Reference)", "0.3729", "-", "-", "-"])
 
     table = ax.table(cellText=table_data,
-                     colLabels=["Model", "RMSE ↓", "MAE ↓", "R² ↑"],
+                     colLabels=["Model", "RMSE ↓", "MAE ↓", "R² ↑", "MAPE ↓"],
                      cellLoc="center", loc="center",
-                     colColours=["#2c3e50"]*4)
+                     colColours=["#2c3e50"]*5)
 
     table.auto_set_font_size(False)
     table.set_fontsize(11)
     table.scale(1, 1.8)
 
-    # Style header row
-    for j in range(4):
+    for j in range(5):
         table[0, j].set_text_props(color="white", fontweight="bold")
-
-    # Highlight ensemble row (row index 4, 0-indexed after header)
-    for j in range(4):
+    for j in range(5):
         table[4, j].set_facecolor("#d5f5e3")
-    # Highlight base paper row
-    for j in range(4):
+    for j in range(5):
         table[5, j].set_facecolor("#fadbd8")
 
     ax.set_title("Ablation Study: Complete Metrics Comparison",
                  fontsize=14, fontweight="bold", pad=20)
     plt.tight_layout()
-
-    plot3_path = os.path.join(output_dir, "3_ablation_metrics_table.png")
-    plt.savefig(plot3_path, dpi=150, bbox_inches="tight")
-    print(f"Saved: {plot3_path}")
+    plt.savefig(os.path.join(output_dir, "3_ablation_metrics_table.png"), dpi=150, bbox_inches="tight")
+    print("Saved: 3_ablation_metrics_table.png")
     plt.close()
 
     # =========================================================================
-    # PLOT 4: Actual vs Predicted Scatter Plot (GLOBAL)
-    # PURPOSE: Shows prediction quality. Perfect predictions lie on y=x line.
-    #          Tight clustering around the line = good R².
+    # PLOT 4: Actual vs Predicted Scatter (GLOBAL)
     # =========================================================================
     plt.figure(figsize=(7, 7))
     ens = global_metrics["Weighted Ensemble"]
@@ -222,16 +208,12 @@ def main():
               fontsize=14, fontweight="bold", pad=15)
     plt.legend(loc="upper left")
     plt.tight_layout()
-
-    plot4_path = os.path.join(output_dir, "4_actual_vs_predicted_scatter.png")
-    plt.savefig(plot4_path, dpi=150)
-    print(f"Saved: {plot4_path}")
+    plt.savefig(os.path.join(output_dir, "4_actual_vs_predicted_scatter.png"), dpi=150)
+    print("Saved: 4_actual_vs_predicted_scatter.png")
     plt.close()
 
     # =========================================================================
     # PLOT 5: Residual Distribution (GLOBAL)
-    # PURPOSE: Shows prediction errors are centered around zero (unbiased).
-    #          A bell-shaped curve centered at 0 = good model.
     # =========================================================================
     plt.figure(figsize=(8, 5))
     residuals = df_all["actual_kwh"] - df_all["predicted_kwh"]
@@ -247,19 +229,16 @@ def main():
               fontsize=14, fontweight="bold", pad=15)
     plt.legend()
     plt.tight_layout()
-
-    plot5_path = os.path.join(output_dir, "5_residual_distribution.png")
-    plt.savefig(plot5_path, dpi=150)
-    print(f"Saved: {plot5_path}")
+    plt.savefig(os.path.join(output_dir, "5_residual_distribution.png"), dpi=150)
+    print("Saved: 5_residual_distribution.png")
     plt.close()
 
     # =========================================================================
     # PLOT 6: Hourly Consumption Pattern (GLOBAL)
-    # PURPOSE: Shows the model captures the daily demand curve (low at night,
-    #          peak in morning/evening). Validates temporal feature engineering.
     # =========================================================================
     plt.figure(figsize=(10, 5))
-    df_all["hour"] = df_all["timestamp"].dt.hour
+    if "hour" not in df_all.columns:
+        df_all["hour"] = df_all["timestamp"].dt.hour
     hourly = df_all.groupby("hour").agg(
         actual_mean=("actual_kwh", "mean"),
         predicted_mean=("predicted_kwh", "mean")
@@ -279,20 +258,17 @@ def main():
     plt.xticks(range(0, 24))
     plt.legend()
     plt.tight_layout()
-
-    plot6_path = os.path.join(output_dir, "6_hourly_consumption_pattern.png")
-    plt.savefig(plot6_path, dpi=150)
-    print(f"Saved: {plot6_path}")
+    plt.savefig(os.path.join(output_dir, "6_hourly_consumption_pattern.png"), dpi=150)
+    print("Saved: 6_hourly_consumption_pattern.png")
     plt.close()
 
     # =========================================================================
     # PLOT 7: Anomaly Rate by Hour of Day (GLOBAL)
-    # PURPOSE: Shows when anomalies occur most frequently during the day.
-    #          Useful for understanding consumption behavior patterns.
     # =========================================================================
     plt.figure(figsize=(10, 5))
 
-    df_all["hour"] = df_all["timestamp"].dt.hour
+    if "hour" not in df_all.columns:
+        df_all["hour"] = df_all["timestamp"].dt.hour
     anomaly_df = df_all[df_all["is_anomaly"] == 1]
     normal_df = df_all[df_all["is_anomaly"] == 0]
 
@@ -303,7 +279,6 @@ def main():
     bars = plt.bar(anomaly_pct.index, anomaly_pct.values,
                    color="#e74c3c", edgecolor="black", alpha=0.8)
 
-    # Annotate peak hours
     peak_hour = anomaly_pct.idxmax()
     peak_val = anomaly_pct.max()
     plt.annotate(f"Peak: {peak_val:.1f}%",
@@ -317,15 +292,105 @@ def main():
               fontsize=14, fontweight="bold", pad=15)
     plt.xticks(range(0, 24))
     plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "7_anomaly_rate_by_hour.png"), dpi=150)
+    print("Saved: 7_anomaly_rate_by_hour.png")
+    plt.close()
 
-    plot7_path = os.path.join(output_dir, "7_anomaly_rate_by_hour.png")
-    plt.savefig(plot7_path, dpi=150)
-    print(f"Saved: {plot7_path}")
+    # =========================================================================
+    # PLOT 8: RMSE by Hour of Day (Error Decomposition)
+    # =========================================================================
+    plt.figure(figsize=(10, 5))
+    df_all["sq_error"] = (df_all["actual_kwh"] - df_all["predicted_kwh"]) ** 2
+    hourly_rmse = df_all.groupby("hour")["sq_error"].mean().apply(np.sqrt)
+
+    plt.bar(hourly_rmse.index, hourly_rmse.values, color="#e67e22", edgecolor="black", alpha=0.8)
+    plt.axhline(y=global_metrics["Weighted Ensemble"]["rmse"], color="#e74c3c",
+                linestyle="--", linewidth=1.5, label=f"Overall RMSE: {global_metrics['Weighted Ensemble']['rmse']:.4f}")
+
+    plt.xlabel("Hour of Day", fontsize=12)
+    plt.ylabel("RMSE", fontsize=12)
+    plt.title("Error Decomposition: RMSE by Hour of Day",
+              fontsize=14, fontweight="bold", pad=15)
+    plt.xticks(range(0, 24))
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "8_rmse_by_hour.png"), dpi=150)
+    print("Saved: 8_rmse_by_hour.png")
+    plt.close()
+
+    # =========================================================================
+    # PLOT 9: RMSE by Season (Error Decomposition)
+    # =========================================================================
+    plt.figure(figsize=(8, 5))
+    if "month" not in df_all.columns:
+        df_all["month"] = df_all["timestamp"].dt.month
+
+    def get_season(m):
+        if m in [12, 1, 2]: return "Winter"
+        elif m in [3, 4, 5]: return "Spring"
+        elif m in [6, 7, 8]: return "Summer"
+        else: return "Autumn"
+
+    df_all["season"] = df_all["month"].apply(get_season)
+    season_order = ["Spring", "Summer", "Autumn", "Winter"]
+    season_rmse = df_all.groupby("season")["sq_error"].mean().apply(np.sqrt)
+    season_rmse = season_rmse.reindex(season_order)
+
+    colors_season = ["#2ecc71", "#f1c40f", "#e67e22", "#3498db"]
+    plt.bar(season_rmse.index, season_rmse.values, color=colors_season, edgecolor="black", alpha=0.85)
+    plt.axhline(y=global_metrics["Weighted Ensemble"]["rmse"], color="#e74c3c",
+                linestyle="--", linewidth=1.5, label=f"Overall RMSE: {global_metrics['Weighted Ensemble']['rmse']:.4f}")
+
+    for i, (season, val) in enumerate(season_rmse.items()):
+        plt.text(i, val + 0.003, f"{val:.4f}", ha="center", va="bottom", fontweight="bold", fontsize=10)
+
+    plt.xlabel("Season", fontsize=12)
+    plt.ylabel("RMSE", fontsize=12)
+    plt.title("Error Decomposition: RMSE by Season",
+              fontsize=14, fontweight="bold", pad=15)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "9_rmse_by_season.png"), dpi=150)
+    print("Saved: 9_rmse_by_season.png")
+    plt.close()
+
+    # =========================================================================
+    # PLOT 10: RMSE by Consumption Quartile (Error Decomposition)
+    # =========================================================================
+    plt.figure(figsize=(8, 5))
+    q1 = df_all["actual_kwh"].quantile(0.25)
+    q2 = df_all["actual_kwh"].quantile(0.50)
+    q3 = df_all["actual_kwh"].quantile(0.75)
+
+    def get_quartile(v):
+        if v <= q1: return "Low (Q1)"
+        elif v <= q2: return "Med-Low (Q2)"
+        elif v <= q3: return "Med-High (Q3)"
+        else: return "High (Q4)"
+
+    df_all["consumption_level"] = df_all["actual_kwh"].apply(get_quartile)
+    quartile_order = ["Low (Q1)", "Med-Low (Q2)", "Med-High (Q3)", "High (Q4)"]
+    quartile_rmse = df_all.groupby("consumption_level")["sq_error"].mean().apply(np.sqrt)
+    quartile_rmse = quartile_rmse.reindex(quartile_order)
+
+    colors_q = ["#2ecc71", "#3498db", "#e67e22", "#e74c3c"]
+    plt.bar(quartile_rmse.index, quartile_rmse.values, color=colors_q, edgecolor="black", alpha=0.85)
+
+    for i, (level, val) in enumerate(quartile_rmse.items()):
+        plt.text(i, val + 0.005, f"{val:.4f}", ha="center", va="bottom", fontweight="bold", fontsize=10)
+
+    plt.xlabel("Consumption Level", fontsize=12)
+    plt.ylabel("RMSE", fontsize=12)
+    plt.title("Error Decomposition: RMSE by Consumption Quartile",
+              fontsize=14, fontweight="bold", pad=15)
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "10_rmse_by_consumption_quartile.png"), dpi=150)
+    print("Saved: 10_rmse_by_consumption_quartile.png")
     plt.close()
 
     print("\n" + "=" * 50)
     print("VISUALIZATION COMPLETE!")
-    print(f"All 7 plots saved in: {output_dir}")
+    print(f"All 10 plots saved in: {output_dir}")
     print("=" * 50)
 
 if __name__ == "__main__":
