@@ -12,12 +12,12 @@
 ## 📌 Project Overview (v2)
 Smart grids generate high-frequency, massive-scale telemetry across millions of smart electricity meters. Processing this volume of time-series data requires distributed frameworks capable of scalable ingestion, per-household feature engineering, statistical anomaly detection, and accurate load forecasting.
 
-This project implements an end-to-end distributed analytics pipeline in **Apache Spark (Scala 2.12)**, **Spark MLlib**, and **MongoDB**, evaluated on the **Low Carbon London (LCL)** Smart Meter dataset ([UK Data Service DOI: `10.5255/UKDA-SN-7857-2`](https://doi.org/10.5255/UKDA-SN-7857-2)) covering **167.8M half-hourly readings** across **5,566 London households**, enriched with hourly London meteorological data.
+This project implements an end-to-end distributed analytics pipeline in **Apache Spark (Scala 2.12)**, **Spark MLlib**, and **MongoDB**, using the **Low Carbon London (LCL)** Smart Meter dataset ([UK Data Service DOI: `10.5255/UKDA-SN-7857-2`](https://doi.org/10.5255/UKDA-SN-7857-2)) enriched with hourly London meteorological data. On commodity single-node hardware, evaluation runs on block 0 (`1,205,274` valid rows, `45` households; `964,104` train / `241,170` test spanning Nov 2013–Feb 2014), while the Spark DAG scales directly to all 112 blocks (`167.8M` rows, `5,566` households).
 
 ### Key Upgrades in v2
 - **Weather Data Integration (`DataLoader.scala`)**: Joins hourly weather data (`temperature`, `humidity`, `wind_speed`, `apparent_temperature`) with half-hourly smart meter readings via truncated hourly timestamps, expanding the feature space from 13 to **17 features**.
 - **Weekly Lag & Weekend Features (`FeatureEngineering.scala`)**: Adds weekly seasonality lag (`lag_336`), cyclical day-of-week encodings (`dow_sin`, `dow_cos`), and `is_weekend` alongside short-term lags and 24-hour rolling statistics.
-- **Tuned Weighted Ensemble & Sensitivity Studies (`EnsembleModels.scala`)**: Uses inverse-error weighted soft voting (`0.50 GBT + 0.35 RF + 0.15 LR`), extracts RF & GBT feature importances, runs a 16-combination weight sensitivity grid search, and evaluates 8 RF/GBT hyperparameter configurations (`Light`, `Default`, `Heavy`, `Deep`).
+- **Tuned Weighted Ensemble & Sensitivity Studies (`EnsembleModels.scala`)**: Uses weighted soft voting (`0.50 GBT + 0.35 RF + 0.15 LR`), extracts RF & GBT feature importances, runs a 16-combination weight sensitivity grid search (`0.2465–0.2492`, $\Delta = 0.0027$), and evaluates 8 RF/GBT hyperparameter configurations (`Light`, `Default`, `Heavy` with $\eta=0.05$ for GBT-Heavy, and `Deep`).
 - **MAPE & Granular Error Decomposition (`Evaluator.scala`)**: Evaluates RMSE, MAE, $R^2$, and MAPE, plus RMSE breakdowns by **hour of day**, **season**, and **consumption quartile**.
 - **Scalability Benchmark (`Main.scala`)**: Optional multi-block throughput benchmark (`RUN_SCALABILITY`) across 1, 2, 5, 10, and 20 CSV blocks.
 - **Expanded Visualization Suite (`visualize.py`)**: Generates 10 publication-ready plots including hourly, seasonal, and quartile error decompositions.
@@ -62,7 +62,7 @@ Computes 17 features partitioned by `LCLid` and ordered by `timestamp`:
 - **Weather (4):** `temperature`, `humidity`, `wind_speed`, `apparent_temperature`.
 
 ### 3. Per-Household Anomaly Detection (`AnomalyDetection.scala`)
-- Computes per-household quartiles (`Q1`, `Q3`) via `percentile_approx` and flags readings outside `[Q1 - 1.5*IQR, Q3 + 1.5*IQR]` (`is_anomaly = 1`), preserving household-specific consumption scales.
+- Computes per-household quartiles (`Q1`, `Q3`) via `percentile_approx(..., 1000)` ($\le 0.1\%$ relative rank error) and flags readings outside `[Q1 - 1.5*IQR, Q3 + 1.5*IQR]` (`is_anomaly = 1`; test split rate `8.37%`, peak `21.6%` at `19:00`).
 
 ### 4. Weighted Ensemble & Sensitivity Studies (`EnsembleModels.scala`)
 - Splits chronologically at the 80th percentile of timestamps (preventing look-ahead leakage).
