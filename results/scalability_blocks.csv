@@ -1,0 +1,5 @@
+n_blocks,blocks,rows,ingest_s,join_s,feat_s,anomaly_s,total_s,rows_per_sec,master,shuffle_partitions,dry_run
+1,block_2,1488016,1.890825,2.935963,11.096050,6.918642,22.841480,65145.339704,local[*],120,false
+3,block_2;block_62;block_78,4469862,3.429696,3.275206,21.385575,11.568427,39.658903,112707.655516,local[*],120,false
+6,block_2;block_16;block_62;block_63;block_78;block_79,9001434,7.413222,7.752868,38.060614,31.579779,84.806483,106140.871830,local[*],120,false
+12,block_2;block_16;block_62;block_63;block_78;block_79;block_37;block_41;block_64;block_72;block_106;block_80,17839291,17.583412,14.635359,80.113616,34.277258,146.609644,121678.836839,local[*],120,false

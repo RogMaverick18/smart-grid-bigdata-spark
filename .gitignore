@@ -10,3 +10,15 @@ spark-temp/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Dry-run, backup, and large intermediate residual exports (~55 MB each)
+results_dryrun/
+results_v40_backup/
+results_v40_postcheck/
+results_v41_dryrun/
+results/residuals_h*.csv
+
+# Keep manuscript files outside the code repository
+paper/
+*.tex
+*.pdf
