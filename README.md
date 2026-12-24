@@ -16,7 +16,7 @@ This repository implements an end-to-end, strictly causal distributed load forec
 ### Cohort & Alignment
 - **6 socioeconomically balanced blocks:** `block_2`, `block_16` (Affluent), `block_62`, `block_63` (Comfortable), `block_78`, `block_79` (Adversity).
 - **Quality filtering:** `9,002,178` raw rows $\to$ `9,001,434` valid rows (`299` non-numeric/null dropped, `445` readings $\ge 5.0$ kWh/hh dropped).
-- **Household cohort funnel (`300 -> 299 -> 283`):** `300` unique households in raw CSVs; `0` dropped by `FeatureEngineering` (`dropped_households.csv` header-only). `MAC001653` starts `2013-10-24 00:30 UTC` (after `ts70`/`ts80`, so `299` households appear in train KMeans: `138 + 122 + 39 = 299`, present in test). `17` households stopped reporting on/before `2013-10-15 00:00 UTC`, leaving **`283` active test households** after `lag_336` and `lead(h)` purging.
+- **Household cohort funnel (`300 -> 299 -> 283`):** `300` unique households in raw CSVs; `0` dropped by `FeatureEngineering` (`dropped_households.csv` header-only). `MAC001653` starts `2013-10-24 00:30 UTC` (after `ts70`/`ts80`, so `299` households appear in train KMeans: `138 + 122 + 39 = 299`, while remaining eligible in test). `17` other households stopped reporting on/before `2013-10-15 00:00 UTC`, leaving **`283` active test households** (`282` seen in train + `MAC001653`) after `lag_336` and `lead(h)` purging.
 - **Temporal & weather alignment (UTC):** DarkSky weather covariates (`temperature`, `humidity`, `wind_speed`, `apparent_temperature`) are left-joined strictly at **issue time $t$** (imputation means fitted on train only). Target-time calendar features (`t_*_h{h}`) are deterministic at $t + h \times 1800\text{s}$. Raw UK bank holiday CSV date transpositions (2012/2013) are sanitized against canonical England & Wales dates.
 
 ### Key v4.1 Capabilities
@@ -49,7 +49,7 @@ This repository implements an end-to-end, strictly causal distributed load forec
 
 ### Delayed-Feedback Conformal & ACI Calibration (45-HH Panel, $T \approx 6{,}027\text{--}6{,}074$ Eval Half-Hours)
 - Full 283-HH **Regime vs. Global** static conformal cuts Winkler score by **6.22%–8.75%** across all 4 horizons (both 90% and 95% targets).
-- **Delayed ACI ($\gamma=0.01$)** (`feedback_delay_slots = h`) converges to **89.98%–90.00%** (90% target) and **95.00%–95.01%** (95% target), consistent with Gibbs & Candès's Proposition 4.1 $O(1/(\gamma T)) \le 1.7\%$ guarantee.
+- **Delayed ACI ($\gamma=0.01$)** (`feedback_delay_slots = h`) converges to **89.98%–90.00%** (90% target) and **95.00%–95.01%** (95% target), consistent with Gibbs & Candès's Proposition 4.1 $O(1/(\gamma T))$ bound ($\le 1.68\%$ undelayed; $\le 2.48\%$ including the $h/T \le 0.80\%$ delayed-feedback shift at $h=48$).
 
 ### Systems & MongoDB 8.2 Benchmarks
 - **Strong scaling (3 blocks, 4.47M rows):** `185.98 s` (`local[1]`) $\to$ `44.34 s` (`local[12]`) = **4.19× speedup**.
